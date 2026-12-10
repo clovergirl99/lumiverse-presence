@@ -54,10 +54,23 @@ function filterPrompt(prompt, rows, c, s, target, excludeId) {
 // src/service.ts
 class PresenceService {
   api;
+  generations = new Map;
   queues = new Map;
   pending = new Map;
   constructor(api) {
     this.api = api;
+  }
+  start(event, userId) {
+    if (!event.generationId || !event.chatId || !event.characterId || !userId)
+      return;
+    for (const [id, value] of this.generations)
+      if (Date.now() - value.at > 600000)
+        this.generations.delete(id);
+    this.generations.set(event.generationId, { ...event, characterId: event.characterId, userId, at: Date.now() });
+  }
+  generation(ctx) {
+    const candidates = [...this.generations.values()].filter((g) => g.userId === ctx.userId && g.chatId === ctx.chatId && Date.now() - g.at <= 600000 && (!ctx.generationId || g.generationId === ctx.generationId) && (!ctx.frontendSessionId || g.frontendSessionId === ctx.frontendSessionId) && (!g.generationType || g.generationType === ctx.generationType));
+    return candidates.length === 1 ? candidates[0] : undefined;
   }
   queue(user, id, fn) {
     const key = JSON.stringify([user || "", id]), prior = this.queues.get(key) || Promise.resolve();
@@ -224,19 +237,23 @@ class PresenceService {
         return prompt;
       if (!settings(c).enabled)
         return prompt;
+      const dryRun = ctx.isDryRun === true || ctx.dryRun === true;
       this.compatible();
-      const s = ctx.isDryRun ? settings(c) : await this.config(c, ctx.userId);
-      const target = ctx.characterId;
+      const s = dryRun ? settings(c) : await this.config(c, ctx.userId);
+      const generation = dryRun ? undefined : this.generation(ctx);
+      const target = ctx.characterId && members(c).includes(ctx.characterId) ? ctx.characterId : generation?.characterId;
       if (!target || !members(c).includes(target))
-        throw Error("Presence could not identify the replying group member. Select a character to reply.");
-      const rows = await this.rows(ctx.chatId), cut = ctx.excludeMessageId ? rows.findIndex((m) => m.id === ctx.excludeMessageId) : -1, history = cut < 0 ? rows : rows.slice(0, cut);
-      const filtered = filterPrompt(prompt, rows, c, s, target, ctx.excludeMessageId);
-      if (!ctx.isDryRun) {
+        throw Error("Presence could not bind this generation to its group speaker. Restart the reply after updating/restarting Presence.");
+      const exclude = ctx.excludeMessageId || (ctx.generationType !== "continue" ? generation?.targetMessageId : undefined);
+      const rows = await this.rows(ctx.chatId), cut = exclude ? rows.findIndex((m) => m.id === exclude) : -1, history = cut < 0 ? rows : rows.slice(0, cut);
+      const filtered = filterPrompt(prompt, rows, c, s, target, exclude);
+      const generationId = ctx.generationId || generation?.generationId;
+      if (!dryRun && generationId) {
         for (const [key, value] of this.pending)
           if (Date.now() - value.at > 600000)
             this.pending.delete(key);
         const previous = history.at(-1), record = previous ? memory(previous, c, s) : null;
-        this.pending.set(ctx.generationId, { userId: ctx.userId, chatId: ctx.chatId, target, previous: s.seeLast && record && !record.locked && previous.index_in_chat >= s.minIndex && !previous.hidden ? previous?.id : undefined, prior: record ? JSON.stringify(record) : undefined, present: strings([...presentNow(c, s), target]), at: Date.now() });
+        this.pending.set(generationId, { userId: ctx.userId, chatId: ctx.chatId, target, previous: s.seeLast && record && !record.locked && previous.index_in_chat >= s.minIndex && !previous.hidden ? previous?.id : undefined, prior: record ? JSON.stringify(record) : undefined, present: strings([...presentNow(c, s), target]), at: Date.now() });
       }
       return filtered;
     });
@@ -244,6 +261,7 @@ class PresenceService {
   async finish(event, user) {
     const p = this.pending.get(event.generationId);
     this.pending.delete(event.generationId);
+    this.generations.delete(event.generationId);
     if (!p || p.chatId !== event.chatId || event.error || !event.messageId || user && p.userId !== user)
       return;
     return this.queue(p.userId, p.chatId, async () => {
@@ -266,11 +284,13 @@ class PresenceService {
   }
   stop(id) {
     this.pending.delete(id);
+    this.generations.delete(id);
   }
 }
 
 // src/backend.ts
 var service = new PresenceService(spindle);
+spindle.on("GENERATION_STARTED", (event, user) => service.start(event, user));
 spindle.registerInterceptor((messages, ctx) => service.intercept(messages, ctx), { priority: 900, required: true });
 spindle.on("MESSAGE_SENT", (payload, user) => {
   if (payload?.chatId && payload.message?.id)

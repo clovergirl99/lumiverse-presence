@@ -2,6 +2,7 @@ import type {SpindleAPI,GenerationEndedPayloadDTO} from 'lumiverse-spindle-types
 import {PresenceService} from './service';
 declare const spindle:SpindleAPI;
 const service=new PresenceService(spindle);
+spindle.on('GENERATION_STARTED',(event,user)=>service.start(event,user));
 spindle.registerInterceptor((messages,ctx)=>service.intercept(messages,ctx),{priority:900,required:true});
 spindle.on('MESSAGE_SENT',(payload:any,user)=>{if(payload?.chatId&&payload.message?.id)void service.capture(payload.chatId,payload.message.id,user).catch(e=>spindle.sendToFrontend({type:'presence-error',chatId:payload.chatId,error:String(e.message||e)},user))});
 spindle.on('GENERATION_ENDED',(event,user)=>{void service.finish(event as GenerationEndedPayloadDTO,user).catch(e=>spindle.sendToFrontend({type:'presence-error',chatId:event.chatId,error:String(e.message||e)},user))});

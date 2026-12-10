@@ -14,6 +14,10 @@ Requires Lumiverse 1.3.0+ with `chat-lean-messages-v1` and `chat-conditional-met
 
 ## Using it
 
+### v1.0.1 compatibility fix
+
+Builds that omit the speaker/generation ID from the interceptor context now use the matching native GENERATION_STARTED event. Matching checks the account, chat, generation type and frontend session when available; ambiguous concurrent generations are never guessed. This also carries the message being regenerated into the history boundary on those builds. Update and restart Presence before starting a new reply.
+
 - **Auto** attendance follows the native group mute controls: muted members stop witnessing new messages. **Present** and **Away** override this without changing the native mute state.
 - Each message gets small character icons. Tap an icon to toggle that member’s memory, or the eye icon to open all members in a mobile-friendly popup.
 - **Tracked memory** includes only messages that character witnessed.

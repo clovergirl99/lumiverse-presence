@@ -40,6 +40,8 @@ fs.mkdirSync(path.join(dir,'.test'),{recursive:true});
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);assert.equal(overflow,false,'no horizontal overflow on mobile or desktop');
    const prompt=rows.map(m=>({role:m.is_user?'user':'assistant',content:m.content,__isChatHistory:true,sourceMessageId:m.id}));const context={userId:'owner',chatId:'group',characterId:'bob',generationId:'g',generationType:'normal',isDryRun:true,signal:new AbortController().signal};
    assert.equal((await intercept(prompt,context)).length,70,'actual compiled backend uses narrator mode saved by UI');
+   handlers.get('GENERATION_STARTED')({generationId:'legacy-ui',chatId:'group',characterId:'bob',generationType:'normal',frontendSessionId:'document-1'},'owner');
+   assert.equal((await intercept(prompt,{...context,isDryRun:undefined,dryRun:false,characterId:undefined,generationId:undefined,frontendSessionId:'document-1'})).length,70,'compiled backend binds selected speaker on legacy hosts');
    await page.screenshot({path:path.join(dir,'.test','presence-'+width+'.png'),fullPage:false});
    await page.evaluate(()=>{window.active='solo';window.emit('CHAT_SWITCHED',{})});await page.getByText('Presence is inactive in individual chats.',{exact:false}).waitFor();assert.equal(await bubble.locator('.pr-chips').count(),0,'solo switch removes decorations');
    await page.evaluate(()=>window.disposePresence());assert.equal(await page.locator('.pr-root').count(),0);assert.deepEqual(errors,[]);

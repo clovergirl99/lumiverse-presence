@@ -1,6 +1,52 @@
 import {test,expect} from 'bun:test';
 import {KEY,settings,presentNow,memory,filterPrompt,type Message,type Memory} from '../src/model';
 import {PresenceService} from '../src/service';
+test('legacy host uses the selected speaker from the matching generation-start event',async()=>{
+ const h=harness();h.chat.metadata[KEY].seeLast=false;
+ h.service.start({generationId:'legacy',chatId:'group',characterId:'bob',generationType:'normal',frontendSessionId:'tab-a'},'owner');
+ const ctx=h.ctx({characterId:undefined,generationId:undefined,frontendSessionId:'tab-a',isDryRun:undefined,dryRun:false});
+ expect((await h.service.intercept(h.prompt(),ctx)).map(x=>x.content)).toEqual(['Keep instructions','transformed b','prefix']);
+});
+test('legacy regeneration uses the event target and stores completion memory under its real generation ID',async()=>{
+ const h=harness();
+ h.service.start({generationId:'legacy-swipe',chatId:'group',characterId:'bob',generationType:'swipe',targetMessageId:'b'},'owner');
+ const ctx=h.ctx({characterId:undefined,generationId:undefined,generationType:'swipe',excludeMessageId:undefined});
+ expect((await h.service.intercept(h.prompt(),ctx)).map(x=>x.content)).toEqual(['Keep instructions','transformed a','prefix']);
+ await h.service.finish({generationId:'legacy-swipe',chatId:'group',messageId:'b'},'owner');
+ expect(h.rows[0].metadata[KEY].present).toContain('bob');
+});
+test('legacy binding never guesses between concurrent generations, chats, or accounts',async()=>{
+ const h=harness(),ctx=h.ctx({characterId:undefined,generationId:undefined});
+ h.service.start({generationId:'foreign',chatId:'group',characterId:'bob'},'other');
+ await expect(h.service.intercept(h.prompt(),ctx)).rejects.toThrow('bind this generation');
+ h.service.start({generationId:'wrong-chat',chatId:'elsewhere',characterId:'bob'},'owner');
+ await expect(h.service.intercept(h.prompt(),ctx)).rejects.toThrow('bind this generation');
+ h.service.start({generationId:'one',chatId:'group',characterId:'alice'},'owner');
+ h.service.start({generationId:'two',chatId:'group',characterId:'bob'},'owner');
+ await expect(h.service.intercept(h.prompt(),ctx)).rejects.toThrow('bind this generation');
+ h.service.stop('one');expect((await h.service.intercept(h.prompt(),ctx)).map(x=>x.content)).toContain('transformed b');
+});
+test('generation and session IDs disambiguate simultaneous selected speakers',async()=>{
+ const h=harness();h.chat.metadata[KEY].seeLast=false;
+ h.service.start({generationId:'one',chatId:'group',characterId:'alice',frontendSessionId:'tab-a'},'owner');
+ h.service.start({generationId:'two',chatId:'group',characterId:'bob',frontendSessionId:'tab-b'},'owner');
+ expect((await h.service.intercept(h.prompt(),h.ctx({characterId:undefined,generationId:'two',frontendSessionId:'tab-b'}))).map(x=>x.content)).toEqual(['Keep instructions','transformed b','prefix']);
+ await expect(h.service.intercept(h.prompt(),h.ctx({characterId:undefined,generationId:'two',frontendSessionId:'tab-a'}))).rejects.toThrow('bind this generation');
+});
+test('stopped/ended generations cannot supply a stale selected speaker to a later reply',async()=>{
+ const h=harness(),ctx=h.ctx({characterId:undefined,generationId:undefined});
+ h.service.start({generationId:'old',chatId:'group',characterId:'bob'},'owner');h.service.stop('old');
+ await expect(h.service.intercept(h.prompt(),ctx)).rejects.toThrow('bind this generation');
+ h.service.start({generationId:'old',chatId:'group',characterId:'bob'},'owner');
+ await h.service.finish({generationId:'old',chatId:'group',error:'cancelled'},'owner');
+ await expect(h.service.intercept(h.prompt(),ctx)).rejects.toThrow('bind this generation');
+});
+test('legacy dryRun flag never borrows a live speaker or initializes settings',async()=>{
+ const h=harness();delete h.chat.metadata[KEY];
+ h.service.start({generationId:'one',chatId:'group',characterId:'bob'},'owner');
+ await expect(h.service.intercept(h.prompt(),h.ctx({characterId:undefined,generationId:undefined,isDryRun:undefined,dryRun:true}))).rejects.toThrow('bind this generation');
+ expect(h.cas).toBe(0);expect(h.writes).toHaveLength(0);
+});
 const config={enabled:true,seeLast:true,includeMuted:false,minIndex:0,startedAt:100,modes:{},attendance:{}};
 function harness(){
  let chat:any={id:'group',metadata:{group:true,character_ids:['alice','bob','narrator'],muted_character_ids:['bob'],[KEY]:structuredClone(config)}};
