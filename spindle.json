@@ -1,0 +1,20 @@
+{
+  "identifier": "lumiverse_presence",
+  "name": "Presence",
+  "version": "1.0.0",
+  "author": "clovergirl99; inspired by leandrojofre's SillyTavern-Presence",
+  "description": "Per-character group-chat memory: track who witnessed each message, edit memories, and give narrators an all-seeing view.",
+  "github": "https://github.com/clovergirl99/lumiverse-presence",
+  "homepage": "https://github.com/clovergirl99/lumiverse-presence",
+  "minimum_lumiverse_version": "1.3.0",
+  "entry_backend": "dist/backend.js",
+  "entry_frontend": "dist/frontend.js",
+  "permissions": [
+    "interceptor",
+    "chats",
+    "chat_mutation",
+    "characters",
+    "ui_panels"
+  ]
+}
+
